@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.lukider.lboard"
+    android:versionCode="83"
+    android:versionName="1.7">
+
+    <!-- цель 34: Play Защита пугает "создано для старой версии Android", если цель ниже версии телефона больше чем на 2 -->
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- только по нажатию: переводчик, "Исправить" (LanguageTool) и поиск гифок (Tenor) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- только по включённому "Скриншот в полосе": найти последний скриншот -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <application android:extractNativeLibs="true"
+        android:label="Lboard"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity android:name=".SettingsActivity" android:exported="true" android:label="Lboard" android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustPan|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+
+        <provider android:name=".Files" android:authorities="dev.lukider.lboard.files"
+            android:exported="false" android:grantUriPermissions="true" />
+
+        <service
+            android:name=".KeysService"
+            android:label="Lboard"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>

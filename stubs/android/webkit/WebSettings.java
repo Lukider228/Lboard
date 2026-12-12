@@ -1,0 +1,7 @@
+package android.webkit;
+public class WebSettings {
+  public static final int LOAD_NO_CACHE = 2;
+  public void setJavaScriptEnabled(boolean b) {}
+  public void setDomStorageEnabled(boolean b) {}
+  public void setCacheMode(int mode) {}
+}

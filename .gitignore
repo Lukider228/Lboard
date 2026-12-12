@@ -1,0 +1,19 @@
+# ключ подписи и пароль: только у автора
+signing/
+*.keystore
+*.jks
+password.txt
+
+# собранное
+*.apk
+*.idsig
+native/lib/
+*.class
+*.log
+
+# большие данные и сохранённые чужие страницы, для сборки не нужны
+native/slimt/3rd-party/sentencepiece/data/
+test/gif/
+
+# настоящие опечатки из личной переписки
+test/real/
