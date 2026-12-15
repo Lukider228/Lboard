@@ -10,7 +10,7 @@ import android.graphics.Shader;
 final class Brand {
     static final String NAME = "Lboard";
     static final String AUTHOR = "Lukider";
-    static final String VERSION = "1.7";
+    static final String VERSION = "1.7.1";
 
     // чёрный с золотом: тьма чуть тёплая, золото от светлого шампанского до тёмного
     static final int BG = 0xFF0A0907, CARD = 0xFF15130F, CARD_HI = 0xFF1D1A14, LINE = 0xFF2B261C;

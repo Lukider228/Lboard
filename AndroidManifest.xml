@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.lukider.lboard"
-    android:versionCode="94"
+    android:versionCode="95"
     android:versionName="1.7.1">
 
     <!-- цель 34: Play Защита пугает "создано для старой версии Android", если цель ниже версии телефона больше чем на 2 -->

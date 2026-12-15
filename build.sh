@@ -21,6 +21,11 @@ say "подготовка"
 rm -rf "$W"; mkdir -p "$W/src/dev/lukider/lboard" "$W/classes" "$W/stubs" "$W/res"
 cp "$T/AndroidManifest.xml" "$W/AndroidManifest.xml"
 cp "$T"/*.java "$W/src/dev/lukider/lboard/"
+# Версия в окне настроек берётся из манифеста: руками её забывали менять (1.7.1 вышла с подписью "1.7").
+VER=$(grep -o 'versionName="[^"]*"' "$T/AndroidManifest.xml" | cut -d'"' -f2)
+sed -i "s/static final String VERSION = \"[^\"]*\";/static final String VERSION = \"$VER\";/" "$W/src/dev/lukider/lboard/Brand.java"
+grep -q "VERSION = \"$VER\"" "$W/src/dev/lukider/lboard/Brand.java" || { echo "ОШИБКА: версия не подставилась"; exit 1; }
+echo "  версия $VER"
 cp -r "$T/res/." "$W/res/"
 
 say "1/6 компилирую заглушки Android"
