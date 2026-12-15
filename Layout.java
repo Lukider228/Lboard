@@ -66,7 +66,9 @@ final class Layout {
 
     private void lowerRow(String chars, String[] hints) {
         List<Key> r = row();
-        float fw = FN * units, lw = (units - 2 * fw) / chars.length();
+        // Буквы шириной как в рядах выше, если место есть (en: Shift и стирание по 1,5, как у Gboard);
+        // раньше буквы растягивались и вставали вразнобой с верхним рядом.
+        float fw = Math.max(FN * units, (units - chars.length()) / 2f), lw = (units - 2 * fw) / chars.length();
         r.add(fn(Key.SHIFT, null, fw));
         letters(r, chars, hints, lw);
         r.add(fn(Key.DEL, null, fw));

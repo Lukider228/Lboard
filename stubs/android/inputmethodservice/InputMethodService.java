@@ -21,4 +21,11 @@ public class InputMethodService extends AbstractInputMethodService {
   public final boolean switchToPreviousInputMethod() { return false; }
   public void setInputView(View view) {}
   public android.app.Dialog getWindow() { return null; }
+  public void onComputeInsets(Insets outInsets) {}
+  public static final class Insets {
+    public int contentTopInsets, visibleTopInsets, touchableInsets;
+    public final android.graphics.Region touchableRegion = new android.graphics.Region();
+    // встраивается компилятором: значение настоящее
+    public static final int TOUCHABLE_INSETS_REGION = 3;
+  }
 }

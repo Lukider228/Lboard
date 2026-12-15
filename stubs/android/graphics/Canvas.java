@@ -11,6 +11,7 @@ public class Canvas {
   public int save() { return 0; }
   public void restore() {}
   public void rotate(float degrees, float px, float py) {}
+  public void rotate(float degrees) {}
   public void translate(float dx, float dy) {}
   public void scale(float sx, float sy) {}
   public final void scale(float sx, float sy, float px, float py) {}

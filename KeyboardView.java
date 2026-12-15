@@ -76,6 +76,16 @@ final class KeyboardView extends View {
     private final Paint bp = new Paint(3);
     private Layout layout;
     private int keyHdp = 54;
+    static final float LAND_SHARE = 0.52f;   // лёжа клавиатура не выше этой доли экрана
+    private boolean land;                    // лёжа (onMeasure)
+    // Поле содержимого: где стоят клавиши. Лёжа оно по середине экрана с полями, и по нему же раскладываются
+    // док, эмодзи, буфер и гифки, а сетки берут больше колонок, чтобы ячейки остались размера как стоя.
+    private float boxL, boxR = -1;
+    // Размер текста и элементов панелей: высота клавиши как стоя. Лёжа ряды сплющены, и всё, что считалось от них,
+    // мельчало (буфер, меню, гифки): лёжа текст должен быть того же размера, что стоя, как у Gboard.
+    private float uiH() { return keyHdp * dp; }
+    private float boxL() { return boxR < 0 ? side : boxL; }
+    private float boxW() { return boxR < 0 ? getWidth() - 2 * side : boxR - boxL; }
     private int shift;                  // 0 нет, 1 одна буква, 2 все заглавные
     private int enter = ENTER_NEWLINE;
     private boolean hints = true;
@@ -137,7 +147,7 @@ final class KeyboardView extends View {
 
     /** Кнопка полосы под пальцем для подсветки: док, назад и очистка буфера. */
     private int stripHot(float x) {
-        float w = getWidth();
+        float w = sW();
 
         if (flashing()) return -1;
         if (clipMode) return x < stripH * 1.4f ? 6 : x > w - stripH * 1.4f && hasRecent() ? 7 : -1;
@@ -470,7 +480,7 @@ final class KeyboardView extends View {
 
     /** tools: слева кнопка, которая вместо подсказок показывает док (подсказки следующего слова). */
     void setCells(String left, String center, String right, boolean bold, boolean dim, boolean tools) {
-        forgetCell = -1;
+        if (doneT == 0) forgetCell = -1;             // "Забыто" доигрывает поверх новых подсказок
         markCell = -1;
         if (left == null && center == null && right == null) cells = null;
         else cells = new String[] { left, center, right };
@@ -493,7 +503,12 @@ final class KeyboardView extends View {
     private long markT;
 
     void setMark(int cell, boolean ok) { markCell = cell; markOk = ok; markT = System.nanoTime(); invalidate(); }
-    private float cellsLeft() { return cellTools ? stripH * 0.95f : 0; }
+    // Полоса лёжа целиком над клавишами: рисуется со сдвигом sX() в ширину sW(), касания переводятся в её координаты.
+    private float sX() { return land && boxR > 0 ? boxL : 0; }
+    private float sW() { return land && boxR > 0 ? boxW() : getWidth(); }
+    private float cellsBase() { return 0; }
+    private float cellsRight() { return sW(); }
+    private float cellsLeft() { return cellsBase() + (cellTools ? stripH * 0.95f : 0); }
 
     void showEmoji(boolean on) {
         if (on) seen |= 1;
@@ -523,7 +538,18 @@ final class KeyboardView extends View {
         stripH = Math.round((strip ? 44 : 0) * dp);
         keyH = keyHdp * dp;
         top = stripH + 2 * dp;
-        int height = Math.round(top + rowsHeight() * keyH + 6 * dp);
+        // Лёжа клавиши той же высоты съедали бы почти весь экран (на 22081212UG 72% высоты):
+        // клавиатура с полосой не выше половины экрана, как у Gboard, но клавиша не ниже 30 dp.
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        land = m != null && m.widthPixels > m.heightPixels;
+        float bottom = 6 * dp;
+        if (land) {                                       // лёжа место отдаётся клавишам: полоса ниже, снизу меньше
+            bottom = 3 * dp;
+            float max = m.heightPixels * LAND_SHARE;
+            float natural = top + rowsHeight() * keyH + bottom;
+            if (natural > max) keyH = Math.max(30 * dp, (max - top - bottom) / rowsHeight());
+        }
+        int height = Math.round(top + rowsHeight() * keyH + bottom);
         setMeasuredDimension(width, height);
     }
 
@@ -567,18 +593,40 @@ final class KeyboardView extends View {
     private void place() {
         if (layout == null) return;
         side = 3 * dp;
-        float unit = (getWidth() - 2 * side) / layout.units;
+        float padL = side, padR = side;
+        if (land) {
+            // Лёжа клавиши по середине экрана с полями по краям, как у Gboard: окно клавиатуры начинается
+            // за вырезом камеры (слева ~86 точек), и без поправки ряд съезжал вправо до самого края.
+            int[] at = new int[2];
+            getLocationOnScreen(at);
+            // Ширина экрана настоящая, с вырезом: widthPixels его не считает, и ряд уезжал влево (test4).
+            int sw = at[0] + getWidth();
+            try {
+                android.graphics.Point pt = new android.graphics.Point();
+                ((android.view.WindowManager) getContext().getSystemService("window")).getDefaultDisplay().getRealSize(pt);
+                if (pt.x >= at[0] + getWidth()) sw = pt.x;
+            } catch (Throwable ignored) { }
+            float margin = sw * 0.045f;
+            padL = Math.max(side, margin - at[0]);
+            padR = Math.max(side, margin - (sw - at[0] - getWidth()));
+        }
+        boxL = padL; boxR = getWidth() - padR;
+        float unit = (getWidth() - padL - padR) / layout.units;
         unitPx = unit;
         centers = null;
         gapX = unit * 0.06f;           // как у Gboard: клавиша занимает 88% ширины и 79% высоты ряда
         gapY = keyH * 0.105f;
+        if (land) {                    // лёжа у Gboard щели уже: широкая щель между широкими клавишами выглядит редко
+            gapX = Math.min(gapX, keyH * 0.07f);
+            gapY = keyH * 0.07f;
+        }
         float y = top, sc = rowScale();
         for (int ri = 0; ri < layout.rows.size(); ri++) {
             List<Layout.Key> row = layout.rows.get(ri);
             float rh = layout.heights.get(ri) * keyH * sc;
             float total = 0;
             for (Layout.Key k : row) total += k.w;
-            float x = side + (layout.units - total) / 2f * unit;
+            float x = padL + (layout.units - total) / 2f * unit;
             for (Layout.Key k : row) {
                 k.r.set(x + gapX, y + gapY, x + k.w * unit - gapX, y + rh - gapY);
                 x += k.w * unit;
@@ -679,7 +727,7 @@ final class KeyboardView extends View {
     }
 
     private float gifChipsTop() { return top + 4 * dp; }
-    private float gifChipsH() { return keyH * 0.56f; }
+    private float gifChipsH() { return uiH() * 0.56f; }
     private float gifGridTop() { return gifChipsTop() + gifChipsH() + 6 * dp; }
     private float gifMax() { return Math.max(0, gifContentH - (getHeight() - gifGridTop()) + 6 * dp); }
 
@@ -687,21 +735,21 @@ final class KeyboardView extends View {
         gifChips.clear();
         gifCards.clear();
         float w = getWidth(), pad = side + 2 * dp, x = pad, ch = gifChipsH();
-        textPaint(th.text, keyH * 0.24f, medium);
+        textPaint(th.text, uiH() * 0.24f, medium);
         for (String s : gifCats) {
             float cw = tp.measureText(s) + 26 * dp;
             gifChips.add(new RectF(x, 0, x + cw, ch));
             x += cw + 6 * dp;
         }
         gifChipW = x - 6 * dp + pad;
-        int cols = 3;
-        float g = 5 * dp, colW = (w - 2 * pad - (cols - 1) * g) / cols;
+        int cols = land ? 5 : 3;
+        float gl = land ? boxL() : pad, g = 5 * dp, colW = ((land ? boxW() : w - 2 * pad) - (cols - 1) * g) / cols;
         float[] col = new float[cols];
         for (Gifs.Gif gf : gifItems) {
             int ci = 0;
             for (int i = 1; i < cols; i++) if (col[i] < col[ci] - 0.5f) ci = i;
             float h = colW * Math.max(0.55f, Math.min(1.5f, gf.aspect()));
-            float cx = pad + ci * (colW + g);
+            float cx = gl + ci * (colW + g);
             gifCards.add(new RectF(cx, col[ci], cx + colW, col[ci] + h));
             col[ci] += h + g;
         }
@@ -742,7 +790,7 @@ final class KeyboardView extends View {
             int pc = sel ? th.act : (th.fn & 0x00FFFFFF) | 0x99000000;
             p.setColor((pc & 0x00FFFFFF) | (Math.round((pc >>> 24) * a) << 24));
             c.drawRoundRect(cardR, cardR.height() / 2f, cardR.height() / 2f, p);
-            textPaint(sel ? th.actText : th.fnText, keyH * 0.24f, medium);
+            textPaint(sel ? th.actText : th.fnText, uiH() * 0.24f, medium);
             tp.clearShadowLayer();
             tp.setAlpha(Math.round(255 * a));
             center(c, gifCats[i], cardR.centerX(), cardR.centerY());
@@ -756,15 +804,16 @@ final class KeyboardView extends View {
         c.clipRect(rf);
         if (gifItems.isEmpty()) {
             if (gifLoading) {                                     // пока грузится: карточки-заготовки с бликом
-                float pad = side + 2 * dp, g = 5 * dp, colW = (w - 2 * pad - 2 * g) / 3f;
-                for (int i = 0; i < 6; i++) {
-                    float hh = colW * (i % 2 == 0 ? 0.8f : 1.1f), x = pad + (i % 3) * (colW + g), y = gt + (i / 3) * (colW * 1.0f + g) + (i % 2 == 0 ? 0 : -colW * 0.1f) + 2 * dp;
+                int gc = land ? 5 : 3;
+                float pad = land ? boxL() : side + 2 * dp, g = 5 * dp, colW = ((land ? boxW() : w - 2 * side - 4 * dp) - (gc - 1) * g) / gc;
+                for (int i = 0; i < 2 * gc; i++) {
+                    float hh = colW * (i % 2 == 0 ? 0.8f : 1.1f), x = pad + (i % gc) * (colW + g), y = gt + (i / gc) * (colW * 1.0f + g) + (i % 2 == 0 ? 0 : -colW * 0.1f) + 2 * dp;
                     cardR.set(x, y, x + colW, y + hh);
                     gifShimmer(c, cardR, now);
                 }
                 moving = true;
             } else if (gifNote != null) {
-                textPaint(th.hint, keyH * 0.27f, medium);
+                textPaint(th.hint, uiH() * 0.27f, medium);
                 tp.clearShadowLayer();
                 center(c, gifNote, w / 2f, gt + (h - gt) * 0.42f);
             }
@@ -1573,12 +1622,18 @@ final class KeyboardView extends View {
         RectF r = k.r;
         float cx = r.centerX(), cy = r.centerY();
         float h = (r.height() + 2 * gapY) * 0.867f;               // размер знаков: от высоты ряда
+        if (land) h = Math.min(uiH(), (r.height() + 2 * gapY) * 1.3f) * 0.867f;   // лёжа ряд сплющен, знаки почти как стоя
         switch (k.type) {
             case Layout.Key.CHAR: {
                 String s = shift > 0 && k.isLetter() ? k.text.toUpperCase() : k.text;
                 textPaint(color, h * (k.isLetter() ? 0.5f : 0.46f) * textScale, regular);
                 // со знаком в углу буква чуть ниже, а знак мельче и ближе к углу: иначе они наезжали (S и #)
-                center(c, s, cx, cy + ((k.hint != null || k.emojiOnHold) && hints ? r.height() * 0.08f : 0));
+                float dy = (k.hint != null || k.emojiOnHold) && hints ? r.height() * 0.03f : 0;
+                if (k.isLetter() && s.equals(s.toLowerCase())) {
+                    // строчная по середине клавиши по высоте самих строчных (как у Gboard), а не по высоте заглавных:
+                    // иначе она сидела заметно ниже середины
+                    c.drawText(s, cx, cy + dy + tp.getTextSize() * 0.265f, tp);
+                } else center(c, s, cx, cy + dy);
                 // знак в углу держится внутри скругления: у круглых клавиш он иначе вылезал за край
                 float hs = h * 0.2f * textScale, rad = radius(k);
                 float hx = r.right - Math.max(r.width() * 0.17f, 0.36f * rad + 0.34f * hs), hy = r.top + Math.max(r.height() * 0.19f, 0.36f * rad + 0.42f * hs);
@@ -1853,18 +1908,18 @@ final class KeyboardView extends View {
         long now = System.nanoTime();
         if (mode != stripMode) { if (stripMode != -1) stripModeT = now; stripMode = mode; }
         float k = stripModeT == 0 ? 1 : (now - stripModeT) / 1e6f / 170f;
-        if (k >= 1) { drawStripBody(c); return; }
+        if (k >= 1) { int sv = c.save(); c.translate(sX(), 0); drawStripBody(c); c.restoreToCount(sv); return; }
         float e = Ui.outCubic(k);
         layerP.setAlpha(Math.round(255 * e));
         int save = c.saveLayer(0, 0, getWidth(), stripH, layerP);
-        c.translate(0, (1 - e) * 5 * dp);
+        c.translate(sX(), (1 - e) * 5 * dp);
         drawStripBody(c);
         c.restoreToCount(save);
         postInvalidateOnAnimation();
     }
 
     private void drawStripBody(Canvas c) {
-        float w = getWidth();
+        float w = sW();
         float cy = stripH / 2f;
         long nowMs = System.currentTimeMillis();
         if (flashing()) {
@@ -1923,12 +1978,12 @@ final class KeyboardView extends View {
         }
         if (trOn) { drawTranslate(c, w, cy); return; }
         if (esOn) { drawEmojiSearch(c, w, cy); return; }
-        if (cells == null) { drawDock(c, w, cy); return; }
-        float x0 = cellsLeft(), cw = (w - x0) / 3f;
+        if (cells == null) { drawDock(c, w, cy); if (forgetCell >= 0 && doneT != 0) drawForget(c); return; }
+        float x0 = cellsLeft(), cw = (cellsRight() - x0) / 3f;
         if (cellTools) {
             long now = System.nanoTime();
-            if (hot == 8) hotCircle(c, x0 / 2f + dp, cy, hotLevel(now));
-            icon(c, ICON_DOTS, x0 / 2f + dp, cy, stripH * 0.42f, th.stripText);
+            if (hot == 8) hotCircle(c, (cellsBase() + x0) / 2f + dp, cy, hotLevel(now));
+            icon(c, ICON_DOTS, (cellsBase() + x0) / 2f + dp, cy, stripH * 0.42f, th.stripText);
             if (hot == 8 && hotUp != 0 && hotLevel(now) > 0) postInvalidateOnAnimation();
         }
         p.setShader(null);
@@ -2141,7 +2196,7 @@ final class KeyboardView extends View {
     private void dockLayout(float w, float k) {
         int n = dockTool.length, right = n - 3;
         float slot = w / n, ph = stripH * 0.76f, cy = stripH / 2f;
-        float pw = w - (n - 1) * stripH * 1.1f;
+        float pw = Math.min(w - (n - 1) * stripH * 1.1f, 300 * dp);   // лёжа вставка не на всю полосу
         if (chipText == null && chipThumb != null) {
             float tw = (ph - 8 * dp) * chipThumb.getWidth() / (float) Math.max(1, chipThumb.getHeight());
             pw = Math.min(pw, ph + 6 * dp + Math.min(tw, ph * 2.2f) + 6 * dp);
@@ -2378,22 +2433,27 @@ final class KeyboardView extends View {
         return false;
     }
 
+    private static float colMax(float[] col) { float m = 0; for (float v : col) m = Math.max(m, v); return m; }
+
     /** Раскладка: каждая следующая карточка в ту колонку, что короче; закреплённое ниже, со своей подписью. */
     private void clipLayout() {
         clipCards.clear(); clipLines.clear(); pinHeadY = -1;
-        float w = getWidth(), gap = 8 * dp, colW = (w - 2 * side - gap) / 2f, pad = 12 * dp, lh = keyH * 0.34f;
-        textPaint(th.text, keyH * 0.27f, regular);
-        float[] col = { 4 * dp, 4 * dp };
+        int n = land ? 3 : 2;
+        float gap = 8 * dp, colW = (boxW() - (n - 1) * gap) / n, pad = 12 * dp, lh = uiH() * 0.34f;
+        textPaint(th.text, uiH() * 0.27f, regular);
+        float[] col = new float[n];
+        java.util.Arrays.fill(col, 4 * dp);
         boolean pins = false;
         for (Clip c : clipItems) {
             if (c.pinned && !pins) {
                 pins = true;
-                float y = Math.max(col[0], col[1]) + (clipCards.isEmpty() ? 0 : 6 * dp);
+                float y = colMax(col) + (clipCards.isEmpty() ? 0 : 6 * dp);
                 pinHeadY = y;
-                col[0] = col[1] = y + keyH * 0.5f;
+                java.util.Arrays.fill(col, y + uiH() * 0.5f);
             }
-            int ci = col[0] <= col[1] ? 0 : 1;
-            float x = side + ci * (colW + gap), h;
+            int ci = 0;
+            for (int j = 1; j < n; j++) if (col[j] < col[ci]) ci = j;
+            float x = boxL() + ci * (colW + gap), h;
             String[] lines = null;
             if (c.image()) h = Math.max(72 * dp, Math.min(170 * dp, colW * c.aspect));
             else { lines = wrap(c.text, colW - 2 * pad, 4); h = 2 * pad + lines.length * lh; }
@@ -2401,7 +2461,7 @@ final class KeyboardView extends View {
             clipLines.add(lines);
             col[ci] += h + gap;
         }
-        clipContentH = Math.max(col[0], col[1]);
+        clipContentH = colMax(col);
         // карточкам, что уже были, переезд с того места, где они сейчас; новым появление (при открытии каскадом)
         long now = System.nanoTime();
         boolean opening = now - clipOpenT < 400_000_000L;
@@ -2470,11 +2530,11 @@ final class KeyboardView extends View {
         rf.set(0, top, w, getHeight());
         c.clipRect(rf);
         if (pinHeadY >= 0) {
-            textPaint(th.hint, keyH * 0.24f, medium);
+            textPaint(th.hint, uiH() * 0.24f, medium);
             tp.clearShadowLayer();
             tp.setTextAlign(Paint.Align.LEFT);
-            float hy = base + pinHeadY + keyH * 0.34f;
-            icon(c, ICON_PIN, side + 10 * dp, hy - keyH * 0.08f, keyH * 0.26f, th.hint);
+            float hy = base + pinHeadY + uiH() * 0.34f;
+            icon(c, ICON_PIN, side + 10 * dp, hy - uiH() * 0.08f, uiH() * 0.26f, th.hint);
             c.drawText("Закреплённое", side + 22 * dp, hy, tp);
             tp.setTextAlign(Paint.Align.CENTER);
         }
@@ -2525,7 +2585,7 @@ final class KeyboardView extends View {
         boolean loading = false;
         int save = c.save();
         if (scale != 1) c.scale(scale, scale, r.centerX(), r.centerY());
-        float rad = 14 * dp, pad = 12 * dp, lh = keyH * 0.34f;
+        float rad = 14 * dp, pad = 12 * dp, lh = uiH() * 0.34f;
         int fill = marked ? Ui.mix(th.key, th.act, 0.28f) : press > 0 ? Ui.mix(th.key, th.text, 0.08f * press) : th.key;
         p.setShader(null);
         p.setColor(fill);
@@ -2563,7 +2623,7 @@ final class KeyboardView extends View {
             }
             c.restoreToCount(s2);
         } else if (lines != null) {
-            textPaint(th.text, keyH * 0.27f, regular);
+            textPaint(th.text, uiH() * 0.27f, regular);
             tp.clearShadowLayer();
             tp.setAlpha(Math.round(255 * alpha));
             tp.setTextAlign(Paint.Align.LEFT);
@@ -2591,7 +2651,7 @@ final class KeyboardView extends View {
         Clip cl = clipItems.get(idx);
         CardAnim a = cardAnims.get(cl.key);
         RectF r = a != null ? cur(a, now) : clipCards.get(idx);
-        float w = getWidth(), mw = Math.max(r.width(), 170 * dp), rh = keyH * 0.82f, mh = rh * 3;
+        float w = getWidth(), mw = Math.max(r.width(), 170 * dp), rh = uiH() * 0.82f, mh = rh * 3;
         float left = Math.max(side, Math.min(w - side - mw, r.left));
         boolean below = r.bottom + base + 6 * dp + mh <= getHeight() - 4 * dp;
         float t = below ? r.bottom + base + 6 * dp : Math.max(top + 4 * dp, r.top + base - mh - 6 * dp);
@@ -2930,8 +2990,9 @@ final class KeyboardView extends View {
 
     private float gridTop() { return top; }
     private float barTop() { return getHeight() - keyH * 0.95f; }
-    private int cols() { return 8; }
-    private float cell() { return getWidth() / (float) cols(); }
+    private int cols() { return land ? Math.max(8, Math.round(boxW() / (keyH * 1.2f))) : 8; }
+    private float emX() { return land ? boxL() : 0; }                 // левый край сетки эмодзи
+    private float cell() { return (land ? boxW() : getWidth()) / (float) cols(); }
     private float headH() { return cell() * 0.46f; }
 
     private String[] recentArr = new String[0];
@@ -3011,7 +3072,7 @@ final class KeyboardView extends View {
             textPaint(th.hint, headH() * 0.5f, medium);
             tp.clearShadowLayer();
             tp.setTextAlign(Paint.Align.LEFT);
-            c.drawText(SECTIONS[si], 12 * dp, y0 + headH() * 0.7f, tp);
+            c.drawText(SECTIONS[si], emX() + 12 * dp, y0 + headH() * 0.7f, tp);
             tp.setTextAlign(Paint.Align.CENTER);
             textPaint(0xFF000000, cell * 0.6f, regular);
             tp.clearShadowLayer();
@@ -3019,7 +3080,7 @@ final class KeyboardView extends View {
             int cols = cols(), r0 = Math.max(0, (int) ((gt - cell - rowsTop) / cell)), r1 = (int) ((bt + cell - rowsTop) / cell) + 1;
             for (int i = r0 * cols; i < list.length && i < r1 * cols; i++) {        // только видимые ряды
                 float y = rowsTop + (i / cols) * cell + cell / 2f;
-                c.drawText(list[i], (i % cols) * cell + cell / 2f, y + off, tp);
+                c.drawText(list[i], emX() + (i % cols) * cell + cell / 2f, y + off, tp);
             }
         }
         c.restoreToCount(save);
@@ -3082,7 +3143,7 @@ final class KeyboardView extends View {
 
     private String emojiAt(float x, float y) {
         float cell = cell(), yy = y - gridTop() + emojiScroll;
-        int col = (int) (x / cell);
+        int col = (int) Math.floor((x - emX()) / cell);
         if (col < 0 || col >= cols()) return null;
         for (int si = secTop.length - 1; si >= 0; si--) {
             String[] list = section(si);
@@ -3140,19 +3201,20 @@ final class KeyboardView extends View {
     float stripCenter() { return stripH / 2f; }
 
     /** Середина подсказки 0, 1, 2 по ширине (для обучения). */
-    float cellCenter(int i) { float l0 = cellsLeft(); return l0 + (getWidth() - l0) / 3f * (i + 0.5f); }
+    private float cellMid(int i) { float l0 = cellsLeft(); return l0 + (cellsRight() - l0) / 3f * (i + 0.5f); }
+    float cellCenter(int i) { return sX() + cellMid(i); }
 
     /** Где в доке кнопка (середина по ширине), -1: её нет. */
     float dockCenter(int tool) {
-        dockLayout(getWidth(), chipText != null || chipThumb != null ? chipK() : 0);
-        for (int i = 0; i < dockTool.length; i++) if (dockTool[i] == tool) return dockX[i];
+        dockLayout(sW(), chipText != null || chipThumb != null ? chipK() : 0);
+        for (int i = 0; i < dockTool.length; i++) if (dockTool[i] == tool) return sX() + dockX[i];
         return -1;
     }
 
     /** Где фишка свежей вставки (раскрытая), пусто: её нет. */
     RectF chipRect() {
         if (chipText == null && chipThumb == null) return new RectF();
-        dockLayout(getWidth(), chipK());
+        dockLayout(sW(), chipK());
         return new RectF(pill);
     }
 
@@ -3400,23 +3462,25 @@ final class KeyboardView extends View {
     /** Забыто: кнопка становится "Забыто" с галочкой и тает; полоса под ней сразу работает как обычно. */
     void forgotDone() {
         if (forgetCell < 0) return;
+        doneR.set(forgetRect());                     // место замирает: подсказки под кнопкой сейчас сменятся
         doneT = System.nanoTime();
         invalidate();
     }
+    private final RectF doneR = new RectF();
 
     /** Где кнопка встанет: по середине подсказки, но не за краем полосы. */
     private RectF forgetRect() {
-        float w = getWidth(), h = stripH * 0.66f;
+        float w = sW(), h = stripH * 0.66f;
         textPaint(0xFFFFFFFF, stripH * 0.36f, medium);
         float bw = tp.measureText("Забыть") + h * 0.62f + h * 0.95f;
-        float cx = cellCenter(forgetCell), m = 8 * dp;
+        float cx = cellMid(forgetCell), m = 8 * dp;
         cx = Math.max(m + bw / 2f, Math.min(w - m - bw / 2f, cx));
         forgetR.set(cx - bw / 2f, (stripH - h) / 2f, cx + bw / 2f, (stripH + h) / 2f);
         return forgetR;
     }
 
     /** Середина кнопки "Забыть" (для обучения), -1: её нет. */
-    float forgetCenter() { return forgetCell < 0 ? -1 : forgetRect().centerX(); }
+    float forgetCenter() { return forgetCell < 0 ? -1 : sX() + forgetRect().centerX(); }
 
     private void drawForget(Canvas c) {
         float k = Math.min(1, (System.nanoTime() - forgetT) / 1e6f / 280f);
@@ -3424,8 +3488,8 @@ final class KeyboardView extends View {
         float dk = doneT == 0 ? 0 : (System.nanoTime() - doneT) / 1e6f / DONE_MS;
         if (dk >= 1) { forgetCell = -1; doneT = 0; return; }
         if (doneT != 0) a *= 1 - Ui.outCubic(Math.max(0, (dk - 0.55f) / 0.45f));     // постояла и растаяла
-        RectF r = forgetRect();
-        float cx = cellCenter(forgetCell), bx = cx + (r.centerX() - cx) * e, sc = 0.45f + 0.55f * e;
+        RectF r = doneT != 0 ? doneR : forgetRect();
+        float cx = doneT != 0 ? r.centerX() : cellMid(forgetCell), bx = cx + (r.centerX() - cx) * e, sc = 0.45f + 0.55f * e;
         int save = c.save();
         c.translate(bx, r.centerY());
         c.scale(sc, sc);
@@ -3454,13 +3518,13 @@ final class KeyboardView extends View {
         if (y < stripH) {
             pr.strip = true;
             presses.put(id, pr);
-            final int cell = stripCell(x);
+            final int cell = stripCell(x - sX());
             if (cell >= 0) {
                 final Press fp = pr;
                 pr.longTask = () -> { fp.longDone = true; l.onStripLong(cell); };
                 postDelayed(pr.longTask, longDelay + 170);
             }
-            hot = stripHot(x);
+            hot = stripHot(x - sX());
             hotT = System.nanoTime();
             hotUp = 0;
             if (hot >= 0) invalidate();
@@ -3711,7 +3775,7 @@ final class KeyboardView extends View {
         stopTasks(pr);
         if (pr.strip) {
             if (hot >= 0) { hotUp = System.nanoTime(); invalidate(); }
-            if (!pr.longDone && Math.abs(x - pr.x0) < 30 * dp && y < stripH + 10 * dp) stripTap(pr.x0);
+            if (!pr.longDone && Math.abs(x - pr.x0) < 30 * dp && y < stripH + 10 * dp) stripTap(pr.x0 - sX());
         } else if (pr.panel) {
             if (clipMode && pr.swipe) finishSwipe(pr);
             else {
@@ -3773,22 +3837,22 @@ final class KeyboardView extends View {
     /** Подсказка под пальцем, если полоса сейчас показывает слова; иначе -1. */
     private int stripCell(float x) {
         if (cells == null || flashing() || picker != null || clipMode || gifMode || esOn || trOn) return -1;
-        float w = getWidth();
+        float w = sW();
         if (cellTools && x < cellsLeft()) return -1;
-        int cell = (int) ((x - cellsLeft()) / ((w - cellsLeft()) / 3f));
+        int cell = (int) ((x - cellsLeft()) / ((cellsRight() - cellsLeft()) / 3f));
         if (wide && cell == 2) cell = 1;
         return cell >= 0 && cell < 3 && cells[cell] != null ? cell : -1;
     }
 
     private void stripTap(float x) {
-        float w = getWidth();
+        float w = sW();
         if (flashing()) { flashUntil = System.currentTimeMillis(); invalidate(); return; }     // нажатие убирает надпись
         if (forgetCell >= 0 && doneT != 0) { forgetCell = -1; doneT = 0; invalidate(); }   // "Забыто" не мешает: нажатие идёт как обычно
         if (forgetCell >= 0) {                                               // кнопка "Забыть": нажатие мимо её убирает
             RectF r = forgetRect();
             boolean hit = x >= r.left - 6 * dp && x <= r.right + 6 * dp;
-            hideForget();
-            if (hit) l.onTool(TOOL_FORGET);
+            if (hit) l.onTool(TOOL_FORGET);              // забылось: кнопка сама станет "Забыто" (forgotDone)
+            hideForget();                                // мимо или не вышло: просто уходит
             return;
         }
 
@@ -3831,7 +3895,7 @@ final class KeyboardView extends View {
             return;
         }
         if (cellTools && x < cellsLeft()) { l.onTool(TOOL_DOCK); return; }
-        int cell = (int) ((x - cellsLeft()) / ((w - cellsLeft()) / 3f));
+        int cell = (int) ((x - cellsLeft()) / ((cellsRight() - cellsLeft()) / 3f));
         if (cell >= 0 && cell < 3 && cells[cell] != null) l.onStrip(cell);
     }
 

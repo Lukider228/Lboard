@@ -2,6 +2,7 @@ package android.view;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 public class View implements Drawable.Callback {
+  public final boolean requestFocus() { return false; }
   public boolean isShown() { return false; }
   public static final int VISIBLE = 0;
   public static final int GONE = 8;
@@ -52,6 +53,11 @@ public class View implements Drawable.Callback {
   public float getTranslationY() { return 0; }
   public void setTranslationZ(float z) {}
   public final int getTop() { return 0; }
+  public WindowInsets getRootWindowInsets() { return null; }
+  public void getLocationOnScreen(int[] out) {}
+  public final int getBottom() { return 0; }
+  public final int getRight() { return 0; }
+  public final int getLeft() { return 0; }
   public float getAlpha() { return 1f; }
   public void setPivotY(float p) {}
   public ViewPropertyAnimator animate() { return null; }
