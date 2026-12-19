@@ -421,6 +421,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
+        roomAt = 0;
         super.onStartInputView(info, restarting);
         ei = info;
         if (view == null) return;
@@ -1496,6 +1497,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onKey(Layout.Key k) {
+        roomAt = 0;                                           // текст меняется: края спросить заново
         switch (k.type) {
             case Layout.Key.CHAR: tapped = true; typeChar(k.text); tapped = false; lag(lagChar, k); break;
             case Layout.Key.SPACE:
@@ -1531,6 +1533,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onText(String s) {
+        roomAt = 0;                                           // текст меняется: края спросить заново
         fixSpace = false;
         InputConnection ic = ic();
         if (ic == null) return;
@@ -1831,13 +1834,42 @@ public class KeysService extends InputMethodService implements KeyboardView.List
         return d == null ? null : d::prefixWeight;
     }
 
+    /** Шагов стрелкой до края поля, по видимым знакам (эмодзи с модификаторами это один шаг). */
+    private static int room(InputConnection ic, boolean left) {
+        CharSequence t = left ? ic.getTextBeforeCursor(ROOM_MAX, 0) : ic.getTextAfterCursor(ROOM_MAX, 0);
+        if (t == null) return Integer.MAX_VALUE;          // поле не ответило: как раньше, без предела
+        if (t.length() >= ROOM_MAX) return Integer.MAX_VALUE;   // до края далеко: досчитаем, когда подойдём
+        java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+        it.setText(t.toString());
+        int k = 0;
+        it.first();
+        while (it.next() != java.text.BreakIterator.DONE) k++;
+        return k;
+    }
+
+    private static final int ROOM_MAX = 512;    // дальше края в одном свайпе не уйти: 512 шагов по 11 dp это метры
+    // Сколько шагов до краёв, считая и уже отправленные стрелки. Поле обрабатывает стрелки не сразу, и при быстром
+    // свайпе туда-сюда его ответ о тексте до курсора отстаёт: по нему клавиатура перелетала край. Поэтому края
+    // спрашиваются у поля один раз, когда курсор долго стоял, а дальше счёт свой.
+    private int roomL, roomR;
+    private long roomAt;
+
     @Override
     public void onCursor(int steps) {
         if (tr) { trMove(steps); return; }                     // открыт перевод: курсор ходит в его поле
         InputConnection ic = ic();
         if (ic == null) return;
         if (word.length() > 0) { ic.finishComposingText(); dropWord(); refreshStrip(); }
-        int n = Math.abs(steps);
+        // Не дальше края текста: стрелка в самом начале (или конце) поля уводит фокус на соседний элемент,
+        // и Discord закрывает клавиатуру (свайп по пробелу до упора при правке сообщения).
+        long t0 = System.currentTimeMillis();
+        if (t0 - roomAt > 600) { roomL = room(ic, true); roomR = room(ic, false); }
+        roomAt = t0;
+        int n = Math.min(Math.abs(steps), steps < 0 ? roomL : roomR);
+        if (n > 0 && n != Integer.MAX_VALUE) {
+            if (steps < 0) { roomL -= n; if (roomR != Integer.MAX_VALUE) roomR += n; }
+            else { roomR -= n; if (roomL != Integer.MAX_VALUE) roomL += n; }
+        }
         for (int i = 0; i < n; i++) sendDownUpKeyEvents(steps < 0 ? DPAD_LEFT : DPAD_RIGHT);
         unknown();
         around = null;
@@ -1847,7 +1879,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
     }
 
     @Override
-    public void onStrip(int cell) { fixSpace = false; vibrate(); pick(cell); }
+    public void onStrip(int cell) { roomAt = 0; fixSpace = false; vibrate(); pick(cell); }
 
     private String forgetWord;
 
@@ -1878,6 +1910,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onTool(int tool) {
+        roomAt = 0;                                           // текст меняется: края спросить заново
         if (tool >= KeyboardView.TOOL_TR_AT) {                   // касание в поле перевода: курсор туда
             if (tr) { trCur = Math.min(tool - KeyboardView.TOOL_TR_AT, trBuf.length()); shiftManual = false; autoCap(); showTr(); }
             return;
