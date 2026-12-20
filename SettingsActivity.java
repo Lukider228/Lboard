@@ -195,6 +195,7 @@ public class SettingsActivity extends Activity {
         col.addView(category("Языки и перевод", this::langPage));
         col.addView(category("Быстрые вставки", this::rulesPage));
         col.addView(category("Буфер обмена", this::clipPage));
+        col.addView(category("Номера и пароли", this::fillPage));
         col.addView(category("Звук и вибрация", this::feedbackPage));
 
         col.addView(section("Проба"));
@@ -469,6 +470,61 @@ public class SettingsActivity extends Activity {
         p.addView(toggle("Быстрое стирание словами", "holdWords", false));
         // красные подчёркивания в полях рисует не клавиатура, а проверка правописания Android: её экран
         p.addView(link("Проверка правописания Android", v -> openSpellCheck()), margins(0, 4, 0, 0));
+    }
+
+    /**
+     * "Номера и пароли": то, что Android подставляет сам (номера, почта, пароли из Google и менеджеров паролей).
+     * Показывается в полосе над клавишами; выключено (везде или в приложении): не показывается нигде.
+     */
+    private void fillPage(LinearLayout p) {
+        p.addView(toggle("Подсказки над клавишами", "autofill", true, "Сохранённые номера, почта и пароли. Выключено: не появляются нигде"));
+        if (!prefs.getBoolean("autofill", true)) return;
+        java.util.List<String> pk = new java.util.ArrayList<>();
+        for (String pkg : prefs.getString("afSeen", "").split(",")) if (!pkg.isEmpty()) pk.add(pkg);
+        if (!pk.isEmpty()) {
+            p.addView(section("Приложения"));
+            for (String pkg : pk) p.addView(appToggle(pkg, appName(pkg)));
+        }
+        p.addView(link("Все приложения", v -> openSub("Все приложения", this::allAppsPage, "Номера и пароли", this::fillPage)), margins(0, 4, 0, 0));
+    }
+
+    /** Все приложения с ярлыком: выключить подсказки заранее, не дожидаясь, пока они там появятся. */
+    private void allAppsPage(LinearLayout p) {
+        java.util.List<String[]> apps = new java.util.ArrayList<>();
+        try {
+            Intent i = new Intent("android.intent.action.MAIN").addCategory("android.intent.category.LAUNCHER");
+            java.util.Set<String> had = new java.util.HashSet<>();
+            for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                String pkg = r.activityInfo.packageName;
+                if (pkg.equals(getPackageName()) || !had.add(pkg)) continue;
+                CharSequence l = r.loadLabel(getPackageManager());
+                apps.add(new String[] { pkg, l == null ? pkg : l.toString() });
+            }
+        } catch (Throwable ignored) { }
+        java.util.Collections.sort(apps, (a, b) -> a[1].compareToIgnoreCase(b[1]));
+        for (String[] a : apps) p.addView(appToggle(a[0], a[1]));
+    }
+
+    private String appName(String pkg) {
+        try {
+            CharSequence l = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0));
+            if (l != null) return l.toString();
+        } catch (Throwable ignored) { }
+        return pkg;
+    }
+
+    /** Переключатель приложения; тронутое попадает в список "Приложения" на странице раздела. */
+    private View appToggle(final String pkg, String name) {
+        final Ui.Toggle sw = new Ui.Toggle(this, prefs.getBoolean("af:" + pkg, true));
+        return row(name, sw, x -> {
+            sw.set(!sw.on);
+            String seen = prefs.getString("afSeen", "");
+            boolean in = false;
+            for (String q : seen.split(",")) in |= q.equals(pkg);
+            SharedPreferences.Editor ed = prefs.edit().putBoolean("af:" + pkg, sw.on);
+            if (!in) ed.putString("afSeen", seen.isEmpty() ? pkg : seen + "," + pkg);
+            ed.apply();
+        });
     }
 
     /** Ручка перетаскивания: три полоски. */

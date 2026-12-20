@@ -8,6 +8,7 @@ public class Context {
   public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) { return null; }
   public void startActivity(Intent intent) {}
   public PackageManager getPackageManager() { return null; }
+  public java.util.concurrent.Executor getMainExecutor() { return null; }
   public Resources getResources() { return null; }
   public String getPackageName() { return ""; }
   public static final String AUDIO_SERVICE = "audio";

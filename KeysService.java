@@ -300,12 +300,157 @@ public class KeysService extends InputMethodService implements KeyboardView.List
     @Override
     public View onCreateInputView() {
         view = new KeyboardView(this, this, false);
+        // Корень: клавиатура и поверх её полосы ряд подсказок автозаполнения Android (виды рисует система)
+        root = new android.widget.FrameLayout(this);
+        root.addView(view, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        fillScroll = new android.widget.HorizontalScrollView(this);
+        fillScroll.setHorizontalScrollBarEnabled(false);
+        fillRow = new android.widget.LinearLayout(this);
+        fillRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        fillRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        fillScroll.addView(fillRow, new android.view.ViewGroup.LayoutParams(-2, -1));
+        fillScroll.setVisibility(View.GONE);
+        root.addView(fillScroll, new android.widget.FrameLayout.LayoutParams(-1, 0));
         view.setOnNavColor(this::paintNav);
         applyPrefs();
         view.setRecent(recent);
         view.setLayout(letterLayout());
         if (tr) showTr();                          // вид пересоздан (поворот): окно перевода остаётся
-        return view;
+        return root;
+    }
+
+    // ---- Автозаполнение Android (11+) в полосе ----
+    // Без этого система рисует свой список сохранённого (номера, почта) поверх поля. Клавиатура, принявшая запрос,
+    // показывает предложения сама: в полосе, или нигде, если в этом приложении автозаполнение выключено.
+    private android.widget.FrameLayout root;
+    private android.widget.HorizontalScrollView fillScroll;
+    private android.widget.LinearLayout fillRow;
+    private int fillGen;
+
+    private String fillPkg() {
+        EditorInfo ei = getCurrentInputEditorInfo();
+        return ei == null || ei.packageName == null ? "" : ei.packageName;
+    }
+
+    public android.view.inputmethod.InlineSuggestionsRequest onCreateInlineSuggestionsRequest(android.os.Bundle ui) {
+        if (view == null) return null;
+        // запрос принимаем всегда: иначе Android рисует свой список поверх поля. Выключено: просто ничего не показываем
+        int h = Math.max(1, view.stripPx() - (int) (8 * getResources().getDisplayMetrics().density));
+        int w = Math.max(h * 2, view.stripWidth() > 0 ? view.stripWidth() : getResources().getDisplayMetrics().widthPixels);
+        // стиль в том виде, что ждёт отрисовщик системы (androidx.autofill.inline, версия v1): без него чипы не рисуются
+        float d = getResources().getDisplayMetrics().density;
+        android.os.Bundle v1 = new android.os.Bundle();
+        v1.putBoolean("style_v1", true);
+        // плашка цветом служебных клавиш темы, текст цветом полосы: иначе система берёт свой вид
+        android.os.Bundle chip = new android.os.Bundle();
+        chip.putBoolean("view_style", true);
+        chip.putInt("background_color", 0);                  // фон рисуем сами: скруглённая плашка под чипом
+        chip.putIntArray("padding", new int[] { (int) (12 * d), 0, (int) (12 * d), 0 });
+        v1.putBundle("chip_style", chip);
+        android.os.Bundle title = new android.os.Bundle();
+        title.putBoolean("text_view_style", true);
+        title.putInt("text_color", 0xFF000000 | view.fillText());
+        title.putFloat("text_size", 15f);
+        v1.putBundle("title_style", title);
+        android.os.Bundle icon = new android.os.Bundle();                // значок (человек, ключ) цветом акцента темы
+        icon.putBoolean("image_view_style", true);
+        icon.putParcelable("image_tint_list", android.content.res.ColorStateList.valueOf(0xFF000000 | view.fillAccent()));
+        v1.putBundle("start_icon_style", icon);
+        android.os.Bundle subt = new android.os.Bundle();
+        subt.putBoolean("text_view_style", true);
+        subt.putInt("text_color", 0xB0000000 | (view.fillText() & 0xFFFFFF));
+        subt.putFloat("text_size", 12f);
+        v1.putBundle("subtitle_style", subt);
+        android.os.Bundle st = new android.os.Bundle();
+        java.util.ArrayList<String> vs = new java.util.ArrayList<>();
+        vs.add("androidx.autofill.inline.ui.version:v1");
+        st.putStringArrayList("androidx.autofill.inline.ui.version:key", vs);
+        st.putBundle("androidx.autofill.inline.ui.version:v1", v1);
+        android.widget.inline.InlinePresentationSpec spec = new android.widget.inline.InlinePresentationSpec.Builder(
+                new android.util.Size(h, h), new android.util.Size(w, h)).setStyle(st).build();
+        return new android.view.inputmethod.InlineSuggestionsRequest.Builder(java.util.Collections.singletonList(spec))
+                .setMaxSuggestionCount(6).build();
+    }
+
+    public boolean onInlineSuggestionsResponse(android.view.inputmethod.InlineSuggestionsResponse r) {
+        final int gen = ++fillGen;
+        final java.util.List<android.view.inputmethod.InlineSuggestion> list = r.getInlineSuggestions();
+        String pkg = fillPkg();
+        log("автозаполнение: " + (list == null ? 0 : list.size()) + " в " + pkg);
+        if (list == null || list.isEmpty() || view == null) { hideFill(); return true; }
+        rememberFillApp(pkg);
+        if (!prefs.getBoolean("autofill", true) || !prefs.getBoolean("af:" + pkg, true)) { hideFill(); return true; }   // выключено: ничего
+        final int h = Math.max(1, view.stripPx() - (int) (8 * getResources().getDisplayMetrics().density));
+        // ширина задаётся числом: с WRAP_CONTENT система отдаёт чип шириной 0 (замер 20.12: 0x108), и его не видно.
+        // Один-два чипа делят полосу, больше: по 45% ширины, ряд листается
+        float dd = getResources().getDisplayMetrics().density;
+        int sw = view.stripWidth(), gap = (int) (6 * dd);
+        final int cw = list.size() <= 2 ? (sw - gap * (list.size() + 1)) / list.size() : (int) (sw * 0.45f);
+        final View[] got = new View[list.size()];
+        final int[] left = { list.size() };
+        for (int i = 0; i < list.size(); i++) {
+            final int at = i;
+            try {
+                list.get(i).inflate(this, new android.util.Size(cw, h), getMainExecutor(), v -> {
+                    if (v != null) v.setZOrderedOnTop(true);       // поверхность чипа поверх окна, а не под ним
+                    else log("автозаполнение: чип " + at + " не нарисовался");
+                    got[at] = v;
+                    if (--left[0] == 0 && gen == fillGen) showFill(got, cw, h);
+                });
+            } catch (Throwable e) {
+                if (--left[0] == 0 && gen == fillGen) showFill(got, cw, h);
+            }
+        }
+        return true;
+    }
+
+    private void showFill(View[] views, int w, int h) {
+        if (fillRow == null || view == null || view.fillBlocked()) return;
+        fillRow.removeAllViews();
+        int gap = (int) (6 * getResources().getDisplayMetrics().density), n = 0;
+        for (View v : views) {
+            if (v == null) continue;
+            // плашка как клавиша темы: скруглённая, цветом служебных; чип поверх неё прозрачный
+            android.widget.FrameLayout pill = new android.widget.FrameLayout(this);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xFF000000 | view.fillChip());
+            bg.setCornerRadius(h / 2f);
+            pill.setBackground(bg);
+            pill.addView(v, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(w, h);
+            lp.setMargins(gap, 0, 0, 0);
+            fillRow.addView(pill, lp);
+            n++;
+        }
+        if (n == 0) { hideFill(); return; }
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(view.stripWidth(), view.stripPx());
+        lp.leftMargin = view.stripLeft();
+        fillScroll.setLayoutParams(lp);
+        fillScroll.scrollTo(0, 0);
+        fillScroll.setVisibility(View.VISIBLE);
+        view.setFillShown(true);
+        final int cnt = n;
+        fillRow.postDelayed(() -> {
+            StringBuilder sb = new StringBuilder("автозаполнение: показано " + cnt + ", размеры");
+            for (int i = 0; i < fillRow.getChildCount(); i++) { View c = fillRow.getChildAt(i); sb.append(' ').append(c.getWidth()).append('x').append(c.getHeight()); }
+            sb.append(", ряд ").append(fillScroll.getWidth()).append('x').append(fillScroll.getHeight());
+            log(sb.toString());
+        }, 600);
+    }
+
+    private void hideFill() {
+        if (fillScroll == null || fillScroll.getVisibility() != View.VISIBLE) return;
+        fillScroll.setVisibility(View.GONE);
+        fillRow.removeAllViews();
+        if (view != null) view.setFillShown(false);
+    }
+
+    /** Приложения, где автозаполнение уже приходило: их список в настройках, у каждого свой выключатель. */
+    private void rememberFillApp(String pkg) {
+        if (pkg.isEmpty()) return;
+        String seen = prefs.getString("afSeen", "");
+        for (String p : seen.split(",")) if (p.equals(pkg)) return;
+        prefs.edit().putString("afSeen", seen.isEmpty() ? pkg : seen + "," + pkg).apply();
     }
 
     @Override
@@ -477,6 +622,8 @@ public class KeysService extends InputMethodService implements KeyboardView.List
     @Override
     public void onFinishInputView(boolean finishingInput) {
         super.onFinishInputView(finishingInput);
+        fillGen++;
+        hideFill();
         lagReport();
         for (final Touch t : touches.values()) io.execute(t::save);
         for (final Phrases ph : new Phrases[] { phRu, phUk, phEn }) if (ph != null) io.execute(ph::save);
@@ -1497,6 +1644,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onKey(Layout.Key k) {
+        hideFill();
         roomAt = 0;                                           // текст меняется: края спросить заново
         switch (k.type) {
             case Layout.Key.CHAR: tapped = true; typeChar(k.text); tapped = false; lag(lagChar, k); break;
@@ -1533,6 +1681,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onText(String s) {
+        hideFill();
         roomAt = 0;                                           // текст меняется: края спросить заново
         fixSpace = false;
         InputConnection ic = ic();
@@ -1910,6 +2059,7 @@ public class KeysService extends InputMethodService implements KeyboardView.List
 
     @Override
     public void onTool(int tool) {
+        hideFill();
         roomAt = 0;                                           // текст меняется: края спросить заново
         if (tool >= KeyboardView.TOOL_TR_AT) {                   // касание в поле перевода: курсор туда
             if (tr) { trCur = Math.min(tool - KeyboardView.TOOL_TR_AT, trBuf.length()); shiftManual = false; autoCap(); showTr(); }

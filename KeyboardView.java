@@ -505,6 +505,16 @@ final class KeyboardView extends View {
     void setMark(int cell, boolean ok) { markCell = cell; markOk = ok; markT = System.nanoTime(); invalidate(); }
     // Полоса лёжа целиком над клавишами: рисуется со сдвигом sX() в ширину sW(), касания переводятся в её координаты.
     private float sX() { return land && boxR > 0 ? boxL : 0; }
+    // Автозаполнение Android (номера, почта, пароли) показывается своими видами поверх полосы: полоса тогда пустая
+    private boolean fillShown;
+    void setFillShown(boolean on) { if (fillShown != on) { fillShown = on; invalidate(); } }
+    boolean fillBlocked() { return emoji || picker != null || clipMode || gifMode || trOn || esOn; }
+    int stripPx() { return Math.round(stripH); }
+    int fillChip() { return th.fn; }
+    int fillText() { return th.stripBold; }
+    int fillAccent() { return th.act; }
+    int stripLeft() { return Math.round(sX()); }
+    int stripWidth() { return Math.round(sW()); }
     private float sW() { return land && boxR > 0 ? boxW() : getWidth(); }
     private float cellsBase() { return 0; }
     private float cellsRight() { return sW(); }
@@ -1904,6 +1914,7 @@ final class KeyboardView extends View {
 
     /** Полоса: сменился её вид (кнопки, подсказки, буфер, перевод, надпись) — новое проявляется и чуть всплывает. */
     private void drawStrip(Canvas c) {
+        if (fillShown && !fillBlocked()) return;
         int mode = flashing() ? 1 : clipMode ? 5 : gifMode ? 11 : trOn ? 6 : esOn ? (esGif ? 12 : 7) : cells == null ? 8 : cellTools ? 9 : 10;
         long now = System.nanoTime();
         if (mode != stripMode) { if (stripMode != -1) stripModeT = now; stripMode = mode; }
